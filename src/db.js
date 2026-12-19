@@ -1,6 +1,7 @@
 // Liten IndexedDB-hjelper. Alt lagres lokalt på telefonen.
+// Backup (eksport/import) gjelder økter og notater – ikke videoklipp (for store).
 const DB_NAME = 'rehab';
-const VERSION = 1;
+const VERSION = 2;
 const STORES = ['sessions', 'notes'];
 
 let dbPromise;
@@ -8,11 +9,14 @@ function open() {
   dbPromise ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, VERSION);
     req.onupgradeneeded = () => {
+      const db = req.result;
       for (const name of STORES) {
-        if (!req.result.objectStoreNames.contains(name)) {
-          req.result.createObjectStore(name, { keyPath: 'id', autoIncrement: true });
+        if (!db.objectStoreNames.contains(name)) {
+          db.createObjectStore(name, { keyPath: 'id', autoIncrement: true });
         }
       }
+      // Videoklipp: id = «øvelse-uke», så nytt klipp samme uke erstatter det gamle.
+      if (!db.objectStoreNames.contains('clips')) db.createObjectStore('clips', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -33,6 +37,7 @@ async function run(store, mode, fn) {
 export const put = (store, value) => run(store, 'readwrite', (s) => s.put(value));
 export const del = (store, id) => run(store, 'readwrite', (s) => s.delete(id));
 export const getAll = (store) => run(store, 'readonly', (s) => s.getAll());
+export const get = (store, id) => run(store, 'readonly', (s) => s.get(id));
 
 export async function exportAll() {
   return {

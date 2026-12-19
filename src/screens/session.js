@@ -1,7 +1,10 @@
 import { exercises, settings, sidesFor, doseText, SIDE_LABEL } from '../exercises.js';
 import { drawings } from '../drawings.js';
 import { getAll, put } from '../db.js';
-import { suggestReps, afterSet } from '../dosing.js';
+import { suggestReps, afterSet, weekStart } from '../dosing.js';
+import { createCamera } from '../pose/camera.js';
+import { signals } from '../pose/signals.js';
+import { RepCounter } from '../pose/counter.js';
 import { sound } from '../audio.js';
 import { keepAwake, allowSleep } from '../wakelock.js';
 import { ring, setRing, pop, esc, countdown } from '../ui.js';
@@ -16,7 +19,63 @@ export async function session(app, { id, check, startedAt }, go) {
   let ex, log, sides, setNo, sideIdx, target, part;
   let stopTimer = null;
   let counting = false; // true mens telleskjermen vises
-  const clearTimer = () => { stopTimer?.(); stopTimer = null; };
+  const clearTimer = () => {
+    stopTimer?.(); stopTimer = null;
+    if (cam) { cam.onFrame = null; cam.overlay = ''; }
+  };
+
+  // ---------- Kamera ----------
+  let camOn = localStorage.getItem('rehab-camera') === '1';
+  let cam = null;
+  let partMetrics = {};
+
+  // Starter kameraet. Må kalles fra et trykk (iOS).
+  async function ensureCamera() {
+    if (!camOn || cam?.active) return;
+    cam ??= createCamera();
+    try {
+      await cam.start();
+    } catch (err) {
+      camOn = false;
+      cam = null;
+      alert(`Kameraet kunne ikke starte. Du teller med trykk i stedet.\n\n${err.message || err.name}`);
+    }
+  }
+
+  // Lagre klipp: bare ett per øvelse per uke (nytt erstatter gammelt).
+  async function stopClip() {
+    if (!cam?.recording) return;
+    const e = ex; // øvelsen kan ha byttet før opptaket er ferdig
+    const blob = await cam.stopRecording();
+    if (!blob) return;
+    const week = weekStart(new Date(startedAt));
+    const weekKey = `${week.getFullYear()}-${String(week.getMonth() + 1).padStart(2, '0')}-${String(week.getDate()).padStart(2, '0')}`;
+    await put('clips', {
+      id: `${e.id}-${weekKey}`, exId: e.id, name: e.name, week: week.getTime(),
+      createdAt: Date.now(), blob, mime: blob.type,
+    });
+  }
+
+  // Glatter målinger til fremgang (unngår at ett støy-bilde blir «rekord»).
+  function trackMetrics(metrics, side) {
+    for (const [k, v] of Object.entries(metrics)) {
+      const key = side === 'venstre' ? `${k} – venstre` : side === 'hoyre' ? `${k} – høyre` : k;
+      const m = (partMetrics[key] ??= { buf: [], max: -Infinity });
+      m.buf.push(v);
+      if (m.buf.length > 5) m.buf.shift();
+      const avg = m.buf.reduce((a, b) => a + b, 0) / m.buf.length;
+      if (m.buf.length === 5 && avg > m.max) m.max = avg;
+    }
+  }
+
+  function saveMetrics() {
+    for (const [key, m] of Object.entries(partMetrics)) {
+      if (m.max === -Infinity) continue;
+      log.metrics ??= {};
+      log.metrics[key] = Math.max(log.metrics[key] ?? -Infinity, m.max);
+    }
+    partMetrics = {};
+  }
 
   keepAwake();
   const save = () => put('sessions', record);
@@ -40,6 +99,8 @@ export async function session(app, { id, check, startedAt }, go) {
 
   async function finish() {
     clearTimer();
+    await stopClip();
+    if (counting) saveMetrics();
     if (counting && part > 0) log.sets.at(-1).parts.push({ side: sides[sideIdx], reps: part, target });
     counting = false;
     for (const e of record.exercises) {
@@ -58,11 +119,14 @@ export async function session(app, { id, check, startedAt }, go) {
     count();
   }
 
-  function endPart() {
+  async function endPart() {
     counting = false;
+    if (cam) cam.onFrame = null;
     const set = log.sets.at(-1);
-    set.parts.push({ side: sides[sideIdx], reps: part, target });
+    set.parts.push({ side: sides[sideIdx], reps: part, target, camera: Boolean(cam?.active) });
+    saveMetrics();
     save();
+    await stopClip();
     if (sideIdx < sides.length - 1) { sideIdx++; sidePause(); }
     else rest();
   }
@@ -101,24 +165,34 @@ export async function session(app, { id, check, startedAt }, go) {
           <button class="btn-big" data-reps="${ex.reps.min}">${ex.reps.min} reps</button>
           <button class="btn-big" data-reps="${suggestion}">${suggestion} reps</button>
         </div>` : `<button class="btn-huge" data-reps="${ex.reps.min}">Start</button>`}
+      <button class="cam-toggle ${camOn ? 'on' : ''}" data-cam>📷 Kamera: <b>${camOn ? 'På' : 'Av'}</b></button>
+      ${camOn && ex.camera ? `<p class="cam-guide">📱 ${esc(ex.camera.guide)}</p>` : ''}
       <button class="btn-link" data-skip>Hopp over øvelsen</button>`;
     wireHeader();
+    app.querySelector('[data-cam]').onclick = () => {
+      camOn = !camOn;
+      localStorage.setItem('rehab-camera', camOn ? '1' : '0');
+      if (!camOn && cam) { cam.stop(); cam = null; }
+      intro();
+    };
     app.querySelectorAll('[data-reps]').forEach((b) => {
       b.onclick = () => {
         log.target = Number(b.dataset.reps);
-        if (ex.holdSec) hold(); else startSet();
+        const camReady = ensureCamera(); // startes fra trykket (krav på iPhone)
+        if (ex.holdSec) hold(camReady); else { startSet(); }
       };
     });
     app.querySelector('[data-skip]').onclick = skip;
   }
 
-  function hold() {
+  function hold(camReady) {
     clearTimer();
     app.innerHTML = `
       ${header()}
       <section class="hold" data-tap>
         <h2 class="ex-name">${esc(ex.name)}</h2>
         <p class="set-info">Statisk hold</p>
+        <div class="cam-box" id="cam-box" hidden></div>
         <div class="hold-num" id="hold-num">${ex.holdSec}</div>
         <div class="bar"><div class="bar-fill" id="bar"></div></div>
         <p class="tap-hint" id="hint">Trykk når du er i posisjon</p>
@@ -127,20 +201,53 @@ export async function session(app, { id, check, startedAt }, go) {
     wireHeader();
     const zone = app.querySelector('[data-tap]');
     let started = false;
+    const holdDone = () => {
+      if (cam) cam.onFrame = null;
+      sound.timerDone();
+      log.holdDone = true;
+      save();
+      setTimeout(startSet, 900);
+    };
+
+    // Med kamera: tiden går bare mens overkroppen er oppe. Pauser ellers.
+    const box = app.querySelector('#cam-box');
+    let base = Infinity, held = 0, lastT = 0, lastSec = -1;
+    const attach = () => {
+      if (!cam?.active || started) return;
+      box.hidden = false;
+      box.appendChild(cam.canvas);
+      app.querySelector('#hint').textContent = 'Kom deg i posisjon – tiden starter når du løfter';
+      cam.onFrame = (lm, w, h) => {
+        const now = performance.now();
+        const dt = lastT ? Math.min(now - lastT, 200) : 0;
+        lastT = now;
+        const r = lm && signals.svai(lm, w, h);
+        if (!r) { app.querySelector('#hint').textContent = 'Ser deg ikke – trykk for vanlig timer'; return; }
+        base = Math.min(base, r.value);
+        const up = r.value - base >= settings.holdMinRaise;
+        if (up) { held += dt; trackMetrics(r.metrics, null); }
+        const left = Math.max(0, Math.ceil(ex.holdSec - held / 1000));
+        app.querySelector('#hint').textContent = up ? 'Hold…' : 'Pause – løft overkroppen';
+        app.querySelector('#hold-num').textContent = left;
+        app.querySelector('#bar').style.width = `${Math.min(held / 10 / ex.holdSec, 100)}%`;
+        if (left !== lastSec && left > 0 && left <= 3) sound.tick();
+        lastSec = left;
+        if (left === 0) { started = true; saveMetrics(); holdDone(); }
+      };
+    };
+    camReady?.then(attach);
+    attach();
+
     zone.onclick = () => {
       if (started) return;
       started = true;
+      if (cam) { cam.onFrame = null; box.hidden = true; }
       app.querySelector('#hint').textContent = 'Hold…';
       stopTimer = countdown(ex.holdSec, (left) => {
         app.querySelector('#hold-num').textContent = left;
         app.querySelector('#bar').style.width = `${(1 - left / ex.holdSec) * 100}%`;
         if (left > 0 && left <= 3) sound.tick();
-      }, () => {
-        sound.timerDone();
-        log.holdDone = true;
-        save();
-        setTimeout(startSet, 900);
-      });
+      }, holdDone);
     };
     app.querySelector('[data-skiphold]').onclick = () => { clearTimer(); startSet(); };
   }
@@ -159,21 +266,63 @@ export async function session(app, { id, check, startedAt }, go) {
       <section class="count" data-tap>
         <h2 class="ex-name">${esc(ex.name)}</h2>
         <p class="set-info">${setsLabel}${side ? ` · <b class="side side-${side}">${SIDE_LABEL[side]}</b>` : ''}</p>
+        <div class="cam-box" id="cam-box" hidden><span class="cam-status" id="cam-status"></span></div>
         ${ring(0, target, { size: 260, label: `av ${target}`, id: 'rep-ring' })}
-        <p class="tap-hint">Trykk hvor som helst</p>
+        <p class="tap-hint" id="tap-hint">Trykk hvor som helst</p>
       </section>
       <div class="small-row">
         <button class="btn-small" data-undo>↶ Angre</button>
         <button class="btn-small" data-endset>Ferdig</button>
+        <button class="btn-small" data-rec hidden>⏺ Film</button>
         <button class="btn-small" data-skip>Hopp over</button>
       </div>`;
     wireHeader();
     const ringEl = app.querySelector('#rep-ring');
 
-    app.querySelector('[data-tap]').addEventListener('pointerdown', (e) => {
-      e.preventDefault();
+    // Kamera: teller automatisk. Trykk virker alltid i tillegg.
+    const attachCam = () => {
+      if (!cam?.active || !counting) return;
+      const box = app.querySelector('#cam-box');
+      if (!box) return;
+      box.hidden = false;
+      box.prepend(cam.canvas);
+      app.querySelector('.count').classList.add('with-cam');
+      app.querySelector('#tap-hint').textContent = 'Kameraet teller · trykk for å telle selv';
+      const status = app.querySelector('#cam-status');
+      const recBtn = app.querySelector('[data-rec]');
+      recBtn.hidden = !window.MediaRecorder;
+      recBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (cam.recording) return;
+        if (cam.startRecording()) { recBtn.textContent = '● Filmer'; recBtn.classList.add('rec'); }
+      };
+      const counter = new RepCounter({ minRange: ex.camera?.minRange ?? 5 });
+      let lost = 0;
+      cam.overlay = `${part} / ${target}`;
+      cam.onFrame = (lm, w, h) => {
+        const r = lm && signals[ex.id]?.(lm, w, h);
+        if (!r) {
+          if (++lost > 30) { counter.reset(); status.textContent = 'Ser deg ikke – trykk for å telle'; status.className = 'cam-status warn'; }
+          return;
+        }
+        lost = 0;
+        status.textContent = counter.norm === null ? 'Ser deg ✓ – start bevegelsen' : 'Ser deg ✓';
+        status.className = 'cam-status ok';
+        trackMetrics(r.metrics, sides[sideIdx]);
+        if (counter.push(r.value, performance.now())) addRep();
+      };
+    };
+    if (cam) {
+      if (cam.active) attachCam();
+      else { // kameraet laster fortsatt
+        const t = setInterval(() => { if (!cam || cam.active || !counting) { clearInterval(t); attachCam(); } }, 300);
+      }
+    }
+
+    function addRep() {
       if (locked) return;
       part++;
+      if (cam) cam.overlay = `${part} / ${target}`;
       setRing(ringEl, part, target);
       pop(ringEl.querySelector('.ring-num'));
       if (part >= target) {
@@ -182,10 +331,16 @@ export async function session(app, { id, check, startedAt }, go) {
         ringEl.classList.add('complete');
         setTimeout(endPart, 900);
       } else sound.rep();
+    }
+
+    app.querySelector('[data-tap]').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      addRep();
     });
     app.querySelector('[data-undo]').onclick = () => {
       if (locked || part === 0) return;
       part--;
+      if (cam) cam.overlay = `${part} / ${target}`;
       sound.undo();
       setRing(ringEl, part, target);
     };
@@ -283,6 +438,7 @@ export async function session(app, { id, check, startedAt }, go) {
     if (!confirm('Hoppe over resten av denne øvelsen?')) return;
     counting = false;
     clearTimer();
+    stopClip();
     // Fjern et påbegynt set uten registrerte reps.
     const lastSet = log.sets.at(-1);
     if (lastSet && !lastSet.parts.some((p) => p.reps > 0)) log.sets.pop();
@@ -293,5 +449,5 @@ export async function session(app, { id, check, startedAt }, go) {
 
   startExercise();
 
-  return () => { clearTimer(); allowSleep(); };
+  return () => { clearTimer(); allowSleep(); cam?.stop(); };
 }

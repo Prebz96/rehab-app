@@ -3,6 +3,8 @@ import { settings } from '../exercises.js';
 import { weekCount } from '../dosing.js';
 import { ring, confetti, formatDuration } from '../ui.js';
 import { sound } from '../audio.js';
+import { score, weekPoints, progressLines, sideComparisons } from '../scoring.js';
+import { esc } from '../ui.js';
 
 export function totals(session) {
   const done = session.exercises.filter((e) => !e.skipped && e.sets.length);
@@ -17,6 +19,9 @@ export async function summary(app, { id }, go) {
   const s = sessions.find((x) => x.id === id);
   const t = totals(s);
   const week = weekCount(sessions);
+  const pts = score(s);
+  const progress = progressLines(s, sessions.filter((x) => x.id !== id));
+  const sidesCmp = sideComparisons(s);
 
   app.innerHTML = `
     <section class="center">
@@ -27,6 +32,14 @@ export async function summary(app, { id }, go) {
         <div><b>${t.reps}</b><span>reps</span></div>
         <div><b>${formatDuration(t.sec)}</b><span>tid</span></div>
       </div>
+      <div class="points">
+        <div class="points-total">+${pts.total} <span>poeng</span></div>
+        <ul>${pts.items.map(([t, p]) => `<li><span>${esc(t)}</span><b>+${p}</b></li>`).join('')}</ul>
+        <p class="muted">Denne uka: <b>${weekPoints(sessions)}</b> poeng</p>
+      </div>
+      ${progress.length ? `<div class="progress-box"><h2>📷 Fremgang</h2>
+        ${progress.map((l) => `<p class="${l.up ? 'up' : ''}">${l.up ? '⬆️ ' : ''}${esc(l.text)}</p>`).join('')}
+        ${sidesCmp.map((l) => `<p class="muted">${esc(l)}</p>`).join('')}</div>` : ''}
       ${ring(week, settings.weeklyGoal, { size: 160, label: `av ${settings.weeklyGoal}` })}
       <p class="week-text"><b>${week} av ${settings.weeklyGoal}</b> økter denne uka</p>
     </section>

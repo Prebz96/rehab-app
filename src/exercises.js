@@ -7,6 +7,7 @@ export const settings = {
   weeklyGoal: 7,      // økter per uke (teller maks én per dag)
   restSec: 45,        // pause mellom set
   sidePauseSec: 15,   // kort pause mellom venstre og høyre side
+  holdMinRaise: 8,    // svai med kamera: hold-tiden går bare når overkroppen er minst så mange grader opp
 };
 
 // sides:
@@ -16,6 +17,8 @@ export const settings = {
 //
 // reps/sets: min og maks. Appen starter alltid på min.
 // holdSec: statisk hold én gang før første set (valgfritt).
+// camera: guide = hvor telefonen skal ligge. minRange = hvor stor bevegelse
+//   som må til før kameraet teller (juster hvis det teller for lett/tungt).
 export const exercises = [
   {
     id: 'svai',
@@ -26,6 +29,11 @@ export const exercises = [
     reps: { min: 14, max: 14 },
     sets: { min: 2, max: 2 },
     sides: 'none',
+    camera: {
+      guide: 'Legg telefonen på gulvet ved siden av deg, ca. 2 m unna. Hele kroppen skal synes fra siden.',
+      minRange: 8,   // minste bevegelse (grader) før appen teller
+      unit: '°',
+    },
   },
   {
     id: 'benloft',
@@ -34,6 +42,11 @@ export const exercises = [
     reps: { min: 14, max: 16 },
     sets: { min: 2, max: 3 },
     sides: 'each',
+    camera: {
+      guide: 'Legg telefonen på gulvet foran magen din, ca. 2 m unna. Begge bena skal synes.',
+      minRange: 10,
+      unit: '°',
+    },
   },
   {
     id: 'taloft',
@@ -42,6 +55,11 @@ export const exercises = [
     reps: { min: 14, max: 16 },
     sets: { min: 2, max: 3 },
     sides: 'both',
+    camera: {
+      guide: 'Legg telefonen på gulvet 1–1,5 m til siden for føttene. Føttene skal synes godt.',
+      minRange: 6,
+      unit: '°',
+    },
   },
   {
     id: 'sideplanke',
@@ -50,6 +68,11 @@ export const exercises = [
     reps: { min: 12, max: 12 },
     sets: { min: 2, max: 2 },
     sides: 'each',
+    camera: {
+      guide: 'Legg telefonen på gulvet foran deg, ca. 2 m unna. Hele kroppen skal synes.',
+      minRange: 4,
+      unit: '',
+    },
   },
   {
     id: 'catcamel',
@@ -58,6 +81,11 @@ export const exercises = [
     reps: { min: 12, max: 12 },
     sets: { min: 2, max: 2 },
     sides: 'none',
+    camera: {
+      guide: 'Legg telefonen på gulvet ved siden av deg, ca. 1,5–2 m unna. Hode og hofter skal synes.',
+      minRange: 0.08,
+      unit: '',
+    },
   },
 ];
 

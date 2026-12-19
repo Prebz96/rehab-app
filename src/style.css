@@ -220,3 +220,44 @@ textarea, input[type="date"] {
 .table-view summary { color: var(--muted); font-size: 16px; }
 .table-view table { width: 100%; border-collapse: collapse; font-size: 16px; margin-top: 8px; }
 .table-view td, .table-view th { text-align: left; padding: 4px 0; border-bottom: 1px solid var(--surface-2); }
+
+/* ---------- Kamera ---------- */
+.cam-toggle {
+  border: 2px solid var(--surface-2); background: none; border-radius: 14px;
+  padding: 14px; font-size: 19px; color: var(--text); touch-action: manipulation;
+}
+.cam-toggle.on { border-color: var(--accent); background: rgba(51, 140, 237, .12); }
+.cam-guide { margin: -6px 0 0; text-align: center; color: #d0d0d0; font-size: 17px; }
+.cam-box { position: relative; width: 100%; border-radius: var(--radius); overflow: hidden; background: #000; }
+.cam-canvas { display: block; width: 100%; height: auto; max-height: 46dvh; object-fit: contain; }
+.cam-status {
+  position: absolute; left: 10px; bottom: 10px; z-index: 2;
+  padding: 6px 12px; border-radius: 999px; font-size: 15px; font-weight: 700;
+  background: rgba(0, 0, 0, .65);
+}
+.cam-status:empty { display: none; }
+.cam-status.ok { color: #7fe08f; }
+.cam-status.warn { color: #ffb36b; }
+.screen-session .count.with-cam { justify-content: flex-start; gap: 8px; }
+.count.with-cam .ring { width: 150px !important; height: 150px !important; }
+.count.with-cam .ring-num { font-size: 64px !important; }
+.hold .cam-box .cam-canvas { max-height: 36dvh; }
+.btn-small.rec { background: var(--bad); color: #fff; }
+[hidden] { display: none !important; }
+
+/* ---------- Poeng og fremgang ---------- */
+.week-points { margin: 0; font-size: 18px; color: #f2c14e; }
+.points { width: 100%; background: var(--surface); border-radius: var(--radius); padding: 14px 18px; text-align: left; }
+.points-total { font-size: 40px; font-weight: 800; color: #f2c14e; text-align: center; }
+.points-total span { font-size: 20px; }
+.points ul { list-style: none; padding: 0; margin: 6px 0; }
+.points li { display: flex; justify-content: space-between; padding: 3px 0; font-size: 17px; }
+.points p { margin: 6px 0 0; text-align: center; }
+.progress-box { width: 100%; background: var(--surface); border-radius: var(--radius); padding: 14px 18px; text-align: left; }
+.progress-box h2 { font-size: 19px; margin-bottom: 6px; }
+.progress-box p { margin: 6px 0; font-size: 17px; }
+.progress-box p.up { color: #7fe08f; font-weight: 700; }
+.clip-btns { margin-top: 8px; }
+#player { width: 100%; border-radius: 12px; }
+.screen-session .count.with-cam { min-height: 0; }
+.count.with-cam .cam-canvas { max-height: 38dvh; }

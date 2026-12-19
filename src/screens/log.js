@@ -1,4 +1,4 @@
-import { getAll, exportAll, importAll } from '../db.js';
+import { getAll, exportAll, importAll, del } from '../db.js';
 import { isCompleted } from '../dosing.js';
 import { chart, wireChart } from '../chart.js';
 import { buildReport } from '../report.js';
@@ -8,6 +8,7 @@ import { esc, formatDate, formatDuration } from '../ui.js';
 export async function log(app, _p, go) {
   const sessions = (await getAll('sessions')).sort((a, b) => a.startedAt - b.startedAt);
   const notes = await getAll('notes');
+  const clips = (await getAll('clips')).sort((a, b) => b.createdAt - a.createdAt);
   const points = sessions
     .filter((s) => s.check && typeof s.check.pain === 'number')
     .map((s) => ({ t: s.startedAt, pain: s.check.pain, foot: s.check.foot }));
@@ -48,6 +49,20 @@ export async function log(app, _p, go) {
     </section>
 
     <section class="panel">
+      <h2>📹 Videoklipp</h2>
+      ${clips.length ? `<ul class="list">${clips.map((c) => `
+        <li class="clip"><b>${formatDate(c.createdAt)}</b> ${esc(c.name)}
+          <div class="row3 clip-btns">
+            <button class="btn-small" data-play="${esc(c.id)}">▶︎ Spill</button>
+            <button class="btn-small" data-share="${esc(c.id)}">Lagre/del</button>
+            <button class="btn-small" data-delclip="${esc(c.id)}">Slett</button>
+          </div></li>`).join('')}</ul>
+        <video id="player" controls playsinline hidden></video>`
+        : '<p class="empty">Ingen klipp ennå. Trykk «⏺ Film» under et set med kamera på.</p>'}
+      <p class="muted">Ett klipp per øvelse per uke. Klipp blir aldri sendt noen steder.</p>
+    </section>
+
+    <section class="panel">
       <h2>Backup</h2>
       <p class="muted">Data ligger bare på denne telefonen. Ta backup av og til.</p>
       <div class="row">
@@ -80,6 +95,38 @@ export async function log(app, _p, go) {
     e.target.textContent = 'Kopiert ✓';
     setTimeout(() => (e.target.textContent = 'Kopier'), 2000);
   };
+
+  // Videoklipp
+  const player = app.querySelector('#player');
+  const clipById = (id) => clips.find((c) => c.id === id);
+  app.querySelectorAll('[data-play]').forEach((b) => {
+    b.onclick = () => {
+      if (player.src) URL.revokeObjectURL(player.src);
+      player.src = URL.createObjectURL(clipById(b.dataset.play).blob);
+      player.hidden = false;
+      player.play();
+    };
+  });
+  app.querySelectorAll('[data-share]').forEach((b) => {
+    b.onclick = async () => {
+      const c = clipById(b.dataset.share);
+      const ext = c.mime?.includes('mp4') ? 'mp4' : 'webm';
+      const file = new File([c.blob], `${c.exId}-${new Date(c.createdAt).toISOString().slice(0, 10)}.${ext}`, { type: c.mime || 'video/mp4' });
+      if (navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); } catch { /* avbrutt */ }
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(file);
+        a.download = file.name;
+        a.click();
+      }
+    };
+  });
+  app.querySelectorAll('[data-delclip]').forEach((b) => {
+    b.onclick = async () => {
+      if (confirm('Slette klippet?')) { await del('clips', b.dataset.delclip); go('log'); }
+    };
+  });
 
   // Eksport: del-ark på iPhone (lagre i Filer), ellers vanlig nedlasting.
   app.querySelector('#export').onclick = async () => {
