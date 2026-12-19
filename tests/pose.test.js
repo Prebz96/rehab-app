@@ -48,14 +48,29 @@ test('svai: vinkel hofte→skulder', () => {
   assert.ok(Math.abs(flat.value) < 0.5);
   assert.ok(Math.abs(up.value - 30) < 1, up.value);
 });
-test('tåløft: hver fot hver for seg', () => {
-  const r = signals.taloft(lms({ 29: [500, 900], 31: [600, 900], 30: [500, 900], 32: [600, 842] }), 1000, 1000);
-  assert.ok(Math.abs(r.metrics['Venstre fot']) < 0.5);
+test('tåløft: måler foten du øver på', () => {
+  const feet = lms({ 29: [500, 900], 31: [600, 900], 30: [500, 900], 32: [600, 842] });
+  const l = signals.taloft(feet, 1000, 1000, 'venstre');
+  const r = signals.taloft(feet, 1000, 1000, 'hoyre');
+  assert.ok(Math.abs(l.metrics['Venstre fot']) < 0.5);
   assert.ok(Math.abs(r.metrics['Høyre fot'] - 30) < 1);
 });
-test('benløft: vinkel mellom bena', () => {
-  const r = signals.benloft(lms({ 23: [500, 500], 24: [500, 500], 27: [900, 500], 28: [846, 300] }), 1000, 1000);
+test('benløft: vinkel mellom overkropp og øverste ben', () => {
+  // Ligger på siden: skulder → hofte horisontalt, øverste ankel løftet 30°
+  const r = signals.benloft(lms({ 11: [100, 500], 12: [100, 500], 23: [500, 500], 24: [500, 500],
+    27: [846, 300], 28: [900, 510] }), 1000, 1000, 'venstre');
   assert.ok(Math.abs(r.value - 30) < 1, r.value);
+  assert.ok('Benvinkel – venstre' in r.metrics);
+});
+test('benløft: virker selv om nederste ben er skjult', () => {
+  const r = signals.benloft(lms({ 11: [100, 500], 23: [500, 500], 27: [846, 300] }), 1000, 1000, 'hoyre');
+  assert.ok(Math.abs(r.value - 30) < 1);
+});
+test('teller ikke dobbelt ved rask skjelving', () => {
+  // Rask risting (0,3 s per svingning) skal ikke gi mange reps med minRepMs 700
+  const c = new RepCounter({ minRange: 12, minRepMs: 700 });
+  const n = simulate(c, { reps: 20, periodSec: 0.3, low: 0, high: 20, noise: 0 });
+  assert.ok(n <= 9, `talte ${n}`);
 });
 test('sideplanke: rett kropp = 0, hofte som henger = negativ', () => {
   const straight = signals.sideplanke(lms({ 11: [200, 400], 12: [200, 400], 27: [800, 700], 28: [800, 700], 23: [500, 550], 24: [500, 550] }), 1000, 1000);

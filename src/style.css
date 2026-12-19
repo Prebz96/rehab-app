@@ -261,3 +261,23 @@ textarea, input[type="date"] {
 #player { width: 100%; border-radius: 12px; }
 .screen-session .count.with-cam { min-height: 0; }
 .count.with-cam .cam-canvas { max-height: 38dvh; }
+
+/* ---------- Pause mellom set ---------- */
+.next-set { margin: 0; font-size: 22px; font-weight: 700; }
+.btn-worse { color: #ff9b9b; }
+
+/* ---------- Telefonen liggende (sidelengs) ---------- */
+@media (orientation: landscape) and (max-height: 600px) {
+  #app { max-width: none; padding-left: calc(env(safe-area-inset-left) + 14px); padding-right: calc(env(safe-area-inset-right) + 14px); gap: 8px; }
+  .screen-session .count.with-cam {
+    display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto 1fr auto;
+    column-gap: 18px; align-items: center; min-height: 0;
+  }
+  .count.with-cam .cam-box { grid-column: 1; grid-row: 1 / span 4; }
+  .count.with-cam .cam-canvas { max-height: calc(100dvh - 110px); width: 100%; }
+  .count.with-cam .ex-name, .count.with-cam .set-info, .count.with-cam .ring, .count.with-cam .tap-hint { grid-column: 2; }
+  .count.with-cam .ex-name { font-size: 20px; }
+  .count.with-cam .ring { width: 130px !important; height: 130px !important; }
+  .hold .cam-box .cam-canvas { max-height: 55dvh; }
+  .top { min-height: 36px; }
+}

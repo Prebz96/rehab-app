@@ -1,4 +1,4 @@
-import { exercises, settings, sidesFor, doseText, SIDE_LABEL } from '../exercises.js';
+import { exercises, settings, sidesFor, doseText, sideName } from '../exercises.js';
 import { drawings } from '../drawings.js';
 import { getAll, put } from '../db.js';
 import { suggestReps, afterSet, weekStart } from '../dosing.js';
@@ -57,9 +57,8 @@ export async function session(app, { id, check, startedAt }, go) {
   }
 
   // Glatter målinger til fremgang (unngår at ett støy-bilde blir «rekord»).
-  function trackMetrics(metrics, side) {
-    for (const [k, v] of Object.entries(metrics)) {
-      const key = side === 'venstre' ? `${k} – venstre` : side === 'hoyre' ? `${k} – høyre` : k;
+  function trackMetrics(metrics) {
+    for (const [key, v] of Object.entries(metrics)) {
       const m = (partMetrics[key] ??= { buf: [], max: -Infinity });
       m.buf.push(v);
       if (m.buf.length > 5) m.buf.shift();
@@ -213,7 +212,7 @@ export async function session(app, { id, check, startedAt }, go) {
     const box = app.querySelector('#cam-box');
     let base = Infinity, held = 0, lastT = 0, lastSec = -1;
     const attach = () => {
-      if (!cam?.active || started) return;
+      if (!cam?.active || started || !box.isConnected) return; // skjermen kan være byttet
       box.hidden = false;
       box.appendChild(cam.canvas);
       app.querySelector('#hint').textContent = 'Kom deg i posisjon – tiden starter når du løfter';
@@ -225,7 +224,7 @@ export async function session(app, { id, check, startedAt }, go) {
         if (!r) { app.querySelector('#hint').textContent = 'Ser deg ikke – trykk for vanlig timer'; return; }
         base = Math.min(base, r.value);
         const up = r.value - base >= settings.holdMinRaise;
-        if (up) { held += dt; trackMetrics(r.metrics, null); }
+        if (up) { held += dt; trackMetrics(r.metrics); }
         const left = Math.max(0, Math.ceil(ex.holdSec - held / 1000));
         app.querySelector('#hint').textContent = up ? 'Hold…' : 'Pause – løft overkroppen';
         app.querySelector('#hold-num').textContent = left;
@@ -249,7 +248,7 @@ export async function session(app, { id, check, startedAt }, go) {
         if (left > 0 && left <= 3) sound.tick();
       }, holdDone);
     };
-    app.querySelector('[data-skiphold]').onclick = () => { clearTimer(); startSet(); };
+    app.querySelector('[data-skiphold]').onclick = () => { started = true; clearTimer(); startSet(); };
   }
 
   function count() {
@@ -265,7 +264,7 @@ export async function session(app, { id, check, startedAt }, go) {
       ${header()}
       <section class="count" data-tap>
         <h2 class="ex-name">${esc(ex.name)}</h2>
-        <p class="set-info">${setsLabel}${side ? ` · <b class="side side-${side}">${SIDE_LABEL[side]}</b>` : ''}</p>
+        <p class="set-info">${setsLabel}${side ? ` · <b class="side side-${side}">${sideName(ex, side)}</b>` : ''}</p>
         <div class="cam-box" id="cam-box" hidden><span class="cam-status" id="cam-status"></span></div>
         ${ring(0, target, { size: 260, label: `av ${target}`, id: 'rep-ring' })}
         <p class="tap-hint" id="tap-hint">Trykk hvor som helst</p>
@@ -296,11 +295,11 @@ export async function session(app, { id, check, startedAt }, go) {
         if (cam.recording) return;
         if (cam.startRecording()) { recBtn.textContent = '● Filmer'; recBtn.classList.add('rec'); }
       };
-      const counter = new RepCounter({ minRange: ex.camera?.minRange ?? 5 });
+      const counter = new RepCounter({ minRange: ex.camera?.minRange ?? 5, minRepMs: ex.camera?.minRepMs ?? 1000 });
       let lost = 0;
       cam.overlay = `${part} / ${target}`;
       cam.onFrame = (lm, w, h) => {
-        const r = lm && signals[ex.id]?.(lm, w, h);
+        const r = lm && signals[ex.id]?.(lm, w, h, sides[sideIdx]);
         if (!r) {
           if (++lost > 30) { counter.reset(); status.textContent = 'Ser deg ikke – trykk for å telle'; status.className = 'cam-status warn'; }
           return;
@@ -308,7 +307,7 @@ export async function session(app, { id, check, startedAt }, go) {
         lost = 0;
         status.textContent = counter.norm === null ? 'Ser deg ✓ – start bevegelsen' : 'Ser deg ✓';
         status.className = 'cam-status ok';
-        trackMetrics(r.metrics, sides[sideIdx]);
+        trackMetrics(r.metrics);
         if (counter.push(r.value, performance.now())) addRep();
       };
     };
@@ -355,7 +354,7 @@ export async function session(app, { id, check, startedAt }, go) {
       ${header()}
       <section class="center pause">
         <p class="set-info">Bytt side</p>
-        <h2 class="big-side side-${side}">${SIDE_LABEL[side]}</h2>
+        <h2 class="big-side side-${side}">${sideName(ex, side)}</h2>
         <div class="hold-num" id="t">${settings.sidePauseSec}</div>
       </section>
       <button class="btn-huge" data-go>Klar</button>`;
@@ -366,27 +365,57 @@ export async function session(app, { id, check, startedAt }, go) {
     app.querySelector('[data-go]').onclick = count;
   }
 
+  // Etter et set: mellom vanlige set bare en kort «gjør deg klar»-pause.
+  // Bedre/Likt/Verre spørres én gang, etter siste vanlige set (og etter ekstra set).
   function rest() {
     clearTimer();
-    const set = log.sets.at(-1);
+    if (setNo < ex.sets.min) readyPause();
+    else askFeeling();
+  }
+
+  function readyPause() {
     app.innerHTML = `
       ${header()}
       <section class="center pause">
-        <p class="set-info">Pause</p>
+        <p class="set-info">Gjør deg klar</p>
+        <p class="next-set">Set ${setNo + 1} av ${ex.sets.min}${sides[0] ? ` · ${sideName(ex, sides[0])}` : ''}</p>
         <div class="hold-num" id="t">${settings.restSec}</div>
       </section>
+      <button class="btn-huge" data-go>Start nå</button>
+      <button class="btn-link btn-worse" data-worse>Det ble verre – stopp øvelsen</button>`;
+    wireHeader();
+    const next = () => { clearTimer(); setNo++; startSet(); };
+    stopTimer = countdown(settings.restSec,
+      (left) => {
+        const t = app.querySelector('#t'); if (t) t.textContent = left;
+        if (left > 0 && left <= 3) sound.tick();
+      },
+      () => { sound.timerDone(); next(); });
+    app.querySelector('[data-go]').onclick = next;
+    app.querySelector('[data-worse]').onclick = () => {
+      clearTimer();
+      log.sets.at(-1).feeling = 'verre';
+      log.suggestedStop = true;
+      log.acceptedStop = true; // du stoppet selv – full uttelling
+      log.done = true;
+      save();
+      nextExercise();
+    };
+  }
+
+  function askFeeling() {
+    const set = log.sets.at(-1);
+    app.innerHTML = `
+      ${header()}
       <section id="step">
         <h2 class="q-title">Hvordan kjennes det?</h2>
+        <p class="q-hint">${esc(ex.name)} er ferdig</p>
         <div class="row3">
           ${Object.entries(FEELING).map(([k, v]) =>
             `<button class="btn-big btn-${k}" data-feel="${k}">${v}</button>`).join('')}
         </div>
       </section>`;
     wireHeader();
-    stopTimer = countdown(settings.restSec,
-      (left) => { const t = app.querySelector('#t'); if (t) t.textContent = left; },
-      () => { sound.timerDone(); app.querySelector('#t').textContent = '✓'; });
-
     app.querySelectorAll('[data-feel]').forEach((b) => {
       b.onclick = () => {
         set.feeling = b.dataset.feel;

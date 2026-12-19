@@ -5,8 +5,9 @@
 // 3. Tilstandsmaskin med hysterese: «opp» over 0,7, «ned» under 0,3.
 //    Én rep = ned → opp → ned.
 export class RepCounter {
-  constructor({ minRange, windowMs = 8000, smooth = 5, up = 0.7, down = 0.3 }) {
-    Object.assign(this, { minRange, windowMs, smooth, up, down });
+  constructor({ minRange, minRepMs = 1000, windowMs = 8000, smooth = 5, up = 0.7, down = 0.3 }) {
+    Object.assign(this, { minRange, minRepMs, windowMs, smooth, up, down });
+    this.lastRep = -Infinity;
     this.raw = [];
     this.hist = []; // { t, v } glattede verdier
     // Vi antar at du starter i hvilestilling («ned»), så første rep også telles.
@@ -36,7 +37,9 @@ export class RepCounter {
     if (this.norm < this.down) {
       const wasUp = this.state === 'up';
       this.state = 'down';
-      return wasUp;
+      // Hindrer dobbelttelling: en rep kan ikke komme rett etter forrige.
+      if (wasUp && t - this.lastRep >= this.minRepMs) { this.lastRep = t; return true; }
+      return false;
     }
     if (this.norm > this.up && this.state === 'down') this.state = 'up';
     return false;

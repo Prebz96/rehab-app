@@ -6,7 +6,7 @@ const I = {
   nose: 0, lShoulder: 11, rShoulder: 12, lHip: 23, rHip: 24,
   lAnkle: 27, rAnkle: 28, lHeel: 29, rHeel: 30, lToe: 31, rToe: 32,
 };
-const MIN_VIS = 0.5;
+const MIN_VIS = 0.35; // liggende stillinger gir ofte lav «visibility»
 const DEG = 180 / Math.PI;
 
 function pt(lm, i, w, h) {
@@ -36,33 +36,37 @@ export const signals = {
     return { value: v, metrics: { 'Høyde': v } };
   },
 
-  // Sideliggende benløft: vinkel mellom bena (hofte-midtpunkt → hver ankel).
-  benloft(lm, w, h) {
+  // Sideliggende benløft: vinkel mellom overkroppen (forlenget gjennom hofta) og det øverste benet.
+  // Trenger bare skulder, hofte og én ankel (eller kne) – det nederste benet er ofte skjult.
+  benloft(lm, w, h, side) {
+    const shoulder = mid(pt(lm, I.lShoulder, w, h), pt(lm, I.rShoulder, w, h));
     const hip = mid(pt(lm, I.lHip, w, h), pt(lm, I.rHip, w, h));
-    const la = pt(lm, I.lAnkle, w, h);
-    const ra = pt(lm, I.rAnkle, w, h);
-    if (!hip || !la || !ra) return null;
-    const a1 = Math.atan2(la.y - hip.y, la.x - hip.x);
-    const a2 = Math.atan2(ra.y - hip.y, ra.x - hip.x);
-    let d = Math.abs(a1 - a2) * DEG;
+    if (!shoulder || !hip) return null;
+    const feet = [I.lAnkle, I.rAnkle, 25, 26].map((i) => pt(lm, i, w, h)).filter(Boolean);
+    if (!feet.length) return null;
+    const top = feet.reduce((a, b) => (b.y < a.y ? b : a)); // høyest i bildet
+    const body = Math.atan2(hip.y - shoulder.y, hip.x - shoulder.x);
+    const leg = Math.atan2(top.y - hip.y, top.x - hip.x);
+    let d = Math.abs(body - leg) * DEG;
     if (d > 180) d = 360 - d;
-    return { value: d, metrics: { 'Benvinkel': d } };
+    const key = side === 'hoyre' ? 'Benvinkel – høyre' : 'Benvinkel – venstre';
+    return { value: d, metrics: { [key]: d } };
   },
 
   // Tåløft: vinkel hæl→tå mot horisontalen, hver fot for seg.
-  taloft(lm, w, h) {
+  taloft(lm, w, h, side) {
     const foot = (heel, toe) => {
       const a = pt(lm, heel, w, h), b = pt(lm, toe, w, h);
       return a && b ? elevation(a, b) : null;
     };
     const l = foot(I.lHeel, I.lToe);
     const r = foot(I.rHeel, I.rToe);
+    // Øver du på én fot, brukes den foten. Synes den ikke, brukes den andre.
+    const own = side === 'venstre' ? l : side === 'hoyre' ? r : null;
+    if (own !== null) return { value: own, metrics: { [side === 'venstre' ? 'Venstre fot' : 'Høyre fot']: own } };
     const vals = [l, r].filter((x) => x !== null);
     if (!vals.length) return null;
-    const metrics = {};
-    if (l !== null) metrics['Venstre fot'] = l;
-    if (r !== null) metrics['Høyre fot'] = r;
-    return { value: Math.max(...vals), metrics };
+    return { value: Math.max(...vals), metrics: {} };
   },
 
   // Sideplanke: hvor rett kroppen er. Negativ avstand fra hofta til linjen skulder→ankel.
